@@ -3,13 +3,34 @@
 set -uo pipefail
 APP='Business in a Box'
 
+aanwezig() {
+  command -v "$1" >/dev/null 2>&1 || { [ "$1" = hermes ] && [ -x "$HOME/.local/bin/hermes" ]; }
+}
+lampje() {
+  if aanwezig "$1"; then printf '🟢 Gevonden'; else printf '🔴 Niet gevonden'; fi
+}
+lampje_basis() {
+  if aanwezig git && aanwezig curl && aanwezig gh; then printf '🟢 Gevonden'; else printf '🔴 Onvolledig'; fi
+}
+lampje_dockergroep() {
+  if id -nG | tr ' ' '\n' | grep -Fxq docker; then
+    printf '🟢 Groep actief'
+  else
+    printf '🔴 Groep niet actief'
+  fi
+}
+lampje_github() {
+  if ! aanwezig gh; then printf '🔴 GitHub CLI ontbreekt'
+  elif command -v timeout >/dev/null 2>&1 && timeout 4 gh auth status --active >/dev/null 2>&1; then printf '🟢 Aangemeld'
+  else printf '⚪ Aanmelding niet bevestigd'; fi
+}
 controle() {
   printf 'CONTROLE VAN DE WERKPLAATS\n\n'
   if [ -r /etc/os-release ]; then . /etc/os-release; printf 'Systeem: %s\n' "${PRETTY_NAME:-onbekend}"; fi
   printf 'Gebruiker: %s\n\n' "$(id -un)"
   local item
   for item in git gh docker ddev code hermes; do
-    if command -v "$item" >/dev/null 2>&1; then printf '[gevonden] %s\n' "$item"; else printf '[niet gevonden] %s\n' "$item"; fi
+    if aanwezig "$item"; then printf '[gevonden] %s\n' "$item"; else printf '[niet gevonden] %s\n' "$item"; fi
   done
   printf '\nEen gevonden opdracht bewijst niet dat de dienst werkt of is verbonden.\n'
 }
@@ -77,8 +98,11 @@ start_installatie() {
 }
 installatiemenu() {
   local keuze
-  while keuze=$(zenity --list --title='Hulpmiddelen installeren' --text='Kies een onderdeel. Esc = terug.' --width=650 --height=360 --column='Onderdeel' \
-    'Basis: Git, curl en GitHub CLI' 'Docker Engine' 'Docker-toegang inschakelen' 'DDEV' 'VS Code' 'Hermes' --ok-label='Openen' --cancel-label='Terug'); do
+  while keuze=$(zenity --list --title='Hulpmiddelen installeren' --text='Groen: gevonden. Rood: ontbreekt. Esc = terug.' --width=700 --height=380 --column='Onderdeel' --column='Status' --print-column=1 \
+    'Basis: Git, curl en GitHub CLI' "$(lampje_basis)" \
+    'Docker Engine' "$(lampje docker)" \
+    'Docker-toegang inschakelen' "$(lampje_dockergroep)" \
+    'DDEV' "$(lampje ddev)" 'VS Code' "$(lampje code)" 'Hermes' "$(lampje hermes)" --ok-label='Openen' --cancel-label='Terug'); do
     if [ "$keuze" = 'Docker-toegang inschakelen' ]; then
       linux_check || continue
       vraag 'Dit voegt jouw gebruiker toe aan de docker-groep. Deze groep geeft vergaande rechten op de VM. Daarna moet je je af- en aanmelden. Doorgaan?' || continue
@@ -103,11 +127,11 @@ aanmelding() {
 }
 accountmenu() {
   local keuze
-  while keuze=$(zenity --list --title='Accounts en verbindingen' --text='Kies een onderdeel. Esc = terug; je kunt later verdergaan.' --width=650 --height=350 --column='Onderdeel' --column='Wat gebeurt er?' --print-column=1 \
-    'GitHub en SSH' 'Aanmelden via GitHub CLI' \
-    'Hermes en AI-dienst' 'Open de Hermes-configuratie' \
-    'OneDrive' 'Koppeling nog uit te werken' \
-    'Mailchimp' 'Koppeling nog uit te werken' --ok-label='Openen' --cancel-label='Terug'); do
+  while keuze=$(zenity --list --title='Accounts en verbindingen' --text='Esc = terug. Wit: status nog niet bevestigd.' --width=700 --height=350 --column='Onderdeel' --column='Status' --print-column=1 \
+    'GitHub en SSH' "$(lampje_github)" \
+    'Hermes en AI-dienst' '⚪ Verbinding niet gecontroleerd' \
+    'OneDrive' '⚪ Koppeling nog niet beschikbaar' \
+    'Mailchimp' '⚪ Koppeling nog niet beschikbaar' --ok-label='Openen' --cancel-label='Terug'); do
     case "$keuze" in
       'GitHub en SSH')
         vereis gh 'Installeer eerst GitHub CLI via Basis.' || continue
