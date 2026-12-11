@@ -77,7 +77,7 @@ start_installatie() {
 }
 installatiemenu() {
   local keuze
-  while keuze=$(zenity --list --title='Hulpmiddelen installeren' --width=650 --height=360 --column='Onderdeel' \
+  while keuze=$(zenity --list --title='Hulpmiddelen installeren' --text='Kies een onderdeel. Esc = terug.' --width=650 --height=360 --column='Onderdeel' \
     'Basis: Git, curl en GitHub CLI' 'Docker Engine' 'Docker-toegang inschakelen' 'DDEV' 'VS Code' 'Hermes' --ok-label='Openen' --cancel-label='Terug'); do
     if [ "$keuze" = 'Docker-toegang inschakelen' ]; then
       linux_check || continue
@@ -88,9 +88,22 @@ installatiemenu() {
     fi
   done
 }
+aanmelding() {
+  local status=0
+  # Externe programma's behandelen hun eigen toetsen. Ctrl+C annuleert ze;
+  # de utility blijft open zodat de gebruiker later opnieuw kan beginnen.
+  trap ':' INT
+  "$@" </dev/tty || status=$?
+  trap - INT
+  if [ "$status" -eq 130 ]; then
+    info 'Aanmelding afgebroken. Je kunt later opnieuw proberen.'
+  elif [ "$status" -ne 0 ]; then
+    fout 'Aanmelding is niet afgerond; bekijk de terminal. Je kunt later opnieuw proberen.'
+  fi
+}
 accountmenu() {
   local keuze
-  while keuze=$(zenity --list --title='Accounts en verbindingen' --width=650 --height=350 --column='Onderdeel' --column='Wat gebeurt er?' --print-column=1 \
+  while keuze=$(zenity --list --title='Accounts en verbindingen' --text='Kies een onderdeel. Esc = terug; je kunt later verdergaan.' --width=650 --height=350 --column='Onderdeel' --column='Wat gebeurt er?' --print-column=1 \
     'GitHub en SSH' 'Aanmelden via GitHub CLI' \
     'Hermes en AI-dienst' 'Open de Hermes-configuratie' \
     'OneDrive' 'Koppeling nog uit te werken' \
@@ -98,13 +111,13 @@ accountmenu() {
     case "$keuze" in
       'GitHub en SSH')
         vereis gh 'Installeer eerst GitHub CLI via Basis.' || continue
-        vraag 'GitHub CLI start een aanmelding in de terminal en mogelijk de browser. Volg de vragen voor SSH en je bestaande of nieuwe sleutel. Doorgaan?' || continue
-        gh auth login --web --git-protocol ssh </dev/tty || fout 'GitHub-aanmelding is niet afgerond; bekijk de terminal.' ;;
+        vraag 'GitHub CLI start een aanmelding in de terminal en mogelijk de browser. Esc = terug. Tijdens de terminalstappen kun je afbreken met Ctrl+C. Doorgaan?' || continue
+        aanmelding gh auth login --web --git-protocol ssh ;;
       'Hermes en AI-dienst')
         if ! command -v hermes >/dev/null 2>&1 && [ -x "$HOME/.local/bin/hermes" ]; then export PATH="$HOME/.local/bin:$PATH"; fi
         vereis hermes 'Installeer eerst Hermes of open een nieuwe terminal.' || continue
-        vraag 'Hermes opent zijn eigen configuratie in de terminal. Kies daar je modelaanbieder en configureer de toegang. Doorgaan?' || continue
-        hermes setup </dev/tty || fout 'Hermes-configuratie is niet afgerond; bekijk de terminal.' ;;
+        vraag 'Hermes opent zijn eigen configuratie in de terminal. Esc = terug. Tijdens de terminalstappen kun je afbreken met Ctrl+C. Doorgaan?' || continue
+        aanmelding hermes setup ;;
       'OneDrive'|'Mailchimp') info "$keuze: de rechtstreekse koppeling is nog niet gebouwd. We testen die later met een afzonderlijk demo-account." ;;
     esac
   done
@@ -113,7 +126,7 @@ suitemenu() {
   local map actie
   map=$(zenity --file-selection --directory --title='Kies de lokale Suite-projectmap') || return 0
   [ -f "$map/composer.json" ] || { fout 'Deze map bevat geen composer.json. Kies de lokale Drupal-projectmap.'; return 1; }
-  actie=$(zenity --list --title='Suite — lokale werkmap' --width=650 --height=300 --column='Actie' \
+  actie=$(zenity --list --title='Suite — lokale werkmap' --text='Esc = terug.' --width=650 --height=300 --column='Actie' \
     'Openen in VS Code' 'Starten met DDEV' 'Terug' --ok-label='Uitvoeren' --cancel-label='Terug') || return 0
   case "$actie" in
     'Openen in VS Code') vereis code 'Installeer eerst VS Code.' && code "$map" ;;
@@ -127,7 +140,7 @@ suitemenu() {
 grafisch_menu() {
   local keuze verslag
   while keuze=$(zenity --list --title="$APP" --width=690 --height=420 \
-    --text='Bereid je digitale werkplaats voor. Kies een onderdeel.' --column='Onderdeel' --column='Status' --print-column=1 \
+    --text='Bereid je digitale werkplaats voor. Kies een onderdeel. Esc = afsluiten.' --column='Onderdeel' --column='Status' --print-column=1 \
     'Werkplaats controleren' 'Beschikbaar' 'Hulpmiddelen installeren' 'Proefversie voor LMDE 7' \
     'Accounts verbinden' 'GitHub en Hermes; overige volgen' 'Suite lokaal bewerken' 'Bestaande projectmap' \
     --ok-label='Openen' --cancel-label='Afsluiten'); do
