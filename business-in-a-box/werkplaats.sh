@@ -200,6 +200,7 @@ class Werkplaats(Gtk.Window):
         self.set_border_width(18)
         self.busy = False
         self.current = ''
+        self.interactief = False
         self.rows = {}
         self.buttons = []
         self.suite_dir = None
@@ -328,7 +329,7 @@ class Werkplaats(Gtk.Window):
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         outer.pack_start(footer, False, False, 0)
         refresh = Gtk.Button(label='Status verversen')
-        refresh.connect('clicked', lambda *_: self.ververs())
+        refresh.connect('clicked', self.handmatig_verversen)
         footer.pack_start(refresh, False, False, 0)
         desktop_button = Gtk.Button(label='Icoon op bureaublad')
         desktop_button.connect('clicked', self.installeer_starter)
@@ -407,6 +408,11 @@ class Werkplaats(Gtk.Window):
         if aanwezig('gh'):
             threading.Thread(target=self.github_status, daemon=True).start()
 
+    def handmatig_verversen(self, *_):
+        self.ververs()
+        if not self.busy:
+            self.status.set_text('Status ververst. De technische details tonen de laatste opdracht.')
+
     def github_status(self):
         try:
             result = subprocess.run(['gh','auth','status','--active'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
@@ -442,6 +448,7 @@ class Werkplaats(Gtk.Window):
     def start_process(self, title, argv, cwd=None, interactief=False):
         if self.busy: return
         self.current = title
+        self.interactief = interactief
         self.set_busy(True)
         self.status.set_text(title + ' bezig… ' + ('Volg de vragen onder Technische details.' if interactief else 'De voortgang staat onder Technische details.'))
         if interactief:
@@ -468,6 +475,8 @@ class Werkplaats(Gtk.Window):
         except ValueError: code = status
         if code == 0:
             self.status.set_text(self.current + ' afgerond. Controleer het resultaat.')
+            if not self.interactief:
+                self.details.set_expanded(False)
         else:
             self.status.set_text(self.current + f' niet afgerond (code {code}). Bekijk de technische details.')
             self.details.set_expanded(True)
