@@ -6,7 +6,7 @@ if [ "${1:-}" = '--help' ] || [ "${1:-}" = '-h' ]; then
   printf 'Zonder opties opent de grafische werkplaats.\n'
   exit 0
 fi
-if [ "${1:-}" != '--check' ] && ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("Vte", "2.91"); from gi.repository import Gtk, Vte' >/dev/null 2>&1; then
+if [ "${1:-}" != '--check' ] && [ "${1:-}" != '--install-desktop' ] && ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("Vte", "2.91"); from gi.repository import Gtk, Vte' >/dev/null 2>&1; then
   if ! command -v zenity >/dev/null 2>&1 || ! command -v pkexec >/dev/null 2>&1; then
     printf '%s\n' 'Grafische vereisten ontbreken. Installeer python3-gi, gir1.2-gtk-3.0 en gir1.2-vte-2.91 en start opnieuw.' >&2
     exit 1
@@ -28,6 +28,7 @@ if [ "${1:-}" != '--check' ] && ! /usr/bin/python3 -c 'import gi; gi.require_ver
   fi
   rm -f -- "$biab_log"
 fi
+export BIAB_SCRIPT="$(readlink -f -- "$0")"
 exec /usr/bin/python3 - "$@" <<'BIAB_PYTHON'
 #!/usr/bin/env python3
 """Business in a Box: een eerste grafische werkplaats voor Linux Mint."""
@@ -39,6 +40,50 @@ import sys
 import threading
 import webbrowser
 from pathlib import Path
+
+
+def maak_bureaubladstarter():
+    bron = os.environ.get('BIAB_SCRIPT')
+    if not bron or not Path(bron).is_file():
+        raise OSError('Start de zelfstandige werkplaats om een snelkoppeling te maken.')
+    home = Path.home()
+    opslag = home / '.local/share/business-in-a-box'
+    opslag.mkdir(parents=True, exist_ok=True)
+    script = opslag / 'werkplaats.sh'
+    if Path(bron).resolve() != script.resolve():
+        shutil.copyfile(bron, script)
+    script.chmod(0o755)
+    icon = opslag / 'business-in-a-box.svg'
+    icon.write_text('''<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<rect x="8" y="8" width="240" height="240" rx="48" fill="#23485a"/>
+<path d="M52 91 128 53l76 38v77l-76 39-76-39z" fill="#e6b45e" stroke="#fff8e9" stroke-width="6" stroke-linejoin="round"/>
+<path d="m52 91 76 40 76-40M128 131v76" fill="none" stroke="#fff8e9" stroke-width="6" stroke-linejoin="round"/>
+<text x="128" y="108" text-anchor="middle" font-family="sans-serif" font-size="24" font-weight="bold" fill="#23485a">BIAB</text>
+</svg>''', encoding='utf-8')
+    try:
+        desktop = subprocess.check_output(['xdg-user-dir', 'DESKTOP'], text=True, timeout=3).strip()
+    except (OSError, subprocess.SubprocessError):
+        desktop = str(home / 'Desktop')
+    if not desktop or Path(desktop) == home:
+        desktop = str(home / 'Desktop')
+    map_pad = Path(desktop)
+    map_pad.mkdir(parents=True, exist_ok=True)
+    starter = map_pad / 'business-in-a-box.desktop'
+    # Desktop Entry Exec quoting: escape backslash, double quote, backtick and dollar.
+    pad = str(script).replace('\\', '\\\\').replace('"', '\\"').replace('`', '\\`').replace('$', '\\$').replace('%', '%%')
+    icoon_pad = str(icon).replace('\\', '\\\\').replace('\n', '')
+    starter.write_text('[Desktop Entry]\nType=Application\nName=Business in a Box\nComment=Open je digitale werkplaats\nExec=/bin/bash "' + pad + '"\nIcon=' + icoon_pad + '\nTerminal=false\nCategories=Development;\n', encoding='utf-8')
+    starter.chmod(0o755)
+    return starter
+
+
+if '--install-desktop' in sys.argv:
+    try:
+        print('Bureaubladstarter gemaakt:', maak_bureaubladstarter())
+    except OSError as exc:
+        print('Bureaubladstarter maken mislukt:', exc, file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
 
 
 def aanwezig(naam):
@@ -285,6 +330,10 @@ class Werkplaats(Gtk.Window):
         refresh = Gtk.Button(label='Status verversen')
         refresh.connect('clicked', lambda *_: self.ververs())
         footer.pack_start(refresh, False, False, 0)
+        desktop_button = Gtk.Button(label='Icoon op bureaublad')
+        desktop_button.connect('clicked', self.installeer_starter)
+        footer.pack_start(desktop_button, False, False, 0)
+        self.buttons.append(desktop_button)
         close = Gtk.Button(label='Afsluiten')
         close.connect('clicked', lambda *_: self.on_delete())
         footer.pack_end(close, False, False, 0)
@@ -292,6 +341,15 @@ class Werkplaats(Gtk.Window):
         self.show_all()
         self.progress.hide()
         self.ververs()
+
+    def installeer_starter(self, *_):
+        try:
+            starter = maak_bureaubladstarter()
+        except OSError as exc:
+            self.dialog('Icoon maken mislukt', str(exc))
+            return
+        self.dialog('Icoon gemaakt', 'De snelkoppeling staat op je bureaublad. Mogelijk vraagt Mint bij de eerste keer openen om de starter te vertrouwen.')
+        self.status.set_text('Bureaubladstarter gemaakt: ' + str(starter))
 
     def heading(self, box, title):
         label = Gtk.Label(label=title, xalign=0)
