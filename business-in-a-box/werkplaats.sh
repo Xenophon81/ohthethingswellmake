@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Business in a Box — zelfstandige GTK-proefversie voor LMDE 7.
+# Business in a Box — zelfstandige GTK-proefversie voor Linux Mint.
 set -u
 if [ "${1:-}" = '--help' ] || [ "${1:-}" = '-h' ]; then
   printf 'Gebruik: bash werkplaats.sh [--check|--help]\n'
@@ -13,8 +13,8 @@ if [ "${1:-}" != '--check' ] && ! /usr/bin/python3 -c 'import gi; gi.require_ver
   fi
   if [ ! -r /etc/os-release ]; then printf '%s\n' 'Linux-versie onbekend.' >&2; exit 1; fi
   . /etc/os-release
-  if [ "${ID:-}" != linuxmint ] || [ "${VERSION_ID:-}" != 7 ] || [[ " ${ID_LIKE:-} " != *' debian '* ]]; then
-    printf '%s\n' 'Automatische installatie van de grafische vereisten is alleen beschikbaar op LMDE 7.' >&2
+  if [ "${ID:-}" != linuxmint ] || ! { { [ "${VERSION_ID:-}" = 7 ] && [ "${ID_LIKE:-}" = debian ]; } || { [ "${VERSION_ID:-}" = 22.3 ] && [ "${UBUNTU_CODENAME:-}" = noble ] && [[ " ${ID_LIKE:-} " == *' ubuntu '* ]]; }; }; then
+    printf '%s\n' 'Automatische installatie van de grafische vereisten is alleen beschikbaar op LMDE 7 en Linux Mint 22.3.' >&2
     exit 1
   fi
   if ! zenity --question --title='Business in a Box' --width=500 --text='Voor het venster zijn enkele grafische onderdelen nodig. Wil je die nu installeren? Je krijgt een grafische wachtwoordvraag.'; then exit 0; fi
@@ -30,7 +30,7 @@ if [ "${1:-}" != '--check' ] && ! /usr/bin/python3 -c 'import gi; gi.require_ver
 fi
 exec /usr/bin/python3 - "$@" <<'BIAB_PYTHON'
 #!/usr/bin/env python3
-"""Business in a Box: een eerste grafische werkplaats voor LMDE 7."""
+"""Business in a Box: een eerste grafische werkplaats voor Linux Mint."""
 import json
 import os
 import shutil
@@ -68,7 +68,7 @@ except (ImportError, ValueError) as exc:
     sys.exit(1)
 
 
-def lmde7():
+def mint_editie():
     gegevens = {}
     try:
         for regel in Path('/etc/os-release').read_text().splitlines():
@@ -76,9 +76,31 @@ def lmde7():
                 k, v = regel.split('=', 1)
                 gegevens[k] = v.strip().strip('"\'')
     except OSError:
-        return False
-    return (gegevens.get('ID') == 'linuxmint' and gegevens.get('VERSION_ID') == '7'
-            and 'debian' in gegevens.get('ID_LIKE', '').split())
+        return None
+    if gegevens.get('ID') != 'linuxmint':
+        return None
+    if gegevens.get('VERSION_ID') == '7' and gegevens.get('ID_LIKE', '').split() == ['debian']:
+        return 'lmde7'
+    if gegevens.get('VERSION_ID') == '22.3' and gegevens.get('UBUNTU_CODENAME') == 'noble' and 'ubuntu' in gegevens.get('ID_LIKE', '').split():
+        return 'mint223'
+    return None
+
+
+def lmde7():
+    return mint_editie() == 'lmde7' 
+
+
+def installatieprobleem():
+    if os.geteuid() == 0:
+        return 'Start de werkplaats als gewone gebruiker, zonder sudo. Voor installatie wordt later om je wachtwoord gevraagd.'
+    if not mint_editie():
+        try:
+            gegevens = dict(regel.split('=', 1) for regel in Path('/etc/os-release').read_text().splitlines() if '=' in regel and not regel.startswith('#'))
+            systeem = gegevens.get('PRETTY_NAME', 'onbekend').strip('"\'')
+        except OSError:
+            systeem = 'onbekend'
+        return f'Deze proefversie ondersteunt LMDE 7 en Linux Mint 22.3. Gedetecteerd systeem: {systeem}. Controleer de versie met cat /etc/os-release.'
+    return None
 
 
 # Deze commando's zijn vaste instructies. Geen tekst uit de interface wordt
@@ -95,6 +117,7 @@ chmod a+r /etc/apt/keyrings/biab-docker.asc
 printf 'Types: deb\\nURIs: https://download.docker.com/linux/debian\\nSuites: trixie\\nComponents: stable\\nArchitectures: %s\\nSigned-By: /etc/apt/keyrings/biab-docker.asc\\n' "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/biab-docker.sources
 apt-get update
 apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin'''
+DOCKER_UBUNTU = DOCKER.replace('/linux/debian/', '/linux/ubuntu/').replace('Suites: trixie', 'Suites: noble')
 DDEV = '''export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y ca-certificates curl
@@ -157,7 +180,7 @@ class Werkplaats(Gtk.Window):
 
         self.heading(content, 'Hulpmiddelen installeren')
         self.add_row(content, 'basis', 'Basisgereedschap', 'Git, curl en GitHub CLI', 'Installeren', lambda *_: self.install('Basisgereedschap', BASIS))
-        self.add_row(content, 'docker', 'Docker Engine', 'De basis voor lokale containers', 'Installeren', lambda *_: self.install('Docker Engine', DOCKER))
+        self.add_row(content, 'docker', 'Docker Engine', 'De basis voor lokale containers', 'Installeren', lambda *_: self.install('Docker Engine', DOCKER_UBUNTU if mint_editie() == 'mint223' else DOCKER))
         self.add_row(content, 'groep', 'Docker-toegang', 'Actief na opnieuw aanmelden', 'Instellen', self.docker_groep)
         self.add_row(content, 'ddev', 'DDEV', 'Lokale ontwikkelomgeving voor Drupal', 'Installeren', lambda *_: self.install('DDEV', DDEV))
         self.add_row(content, 'code', 'VS Code', 'Bekijk en bewerk je projectbestanden', 'Installeren', lambda *_: self.install('VS Code', VSCODE))
@@ -330,7 +353,7 @@ class Werkplaats(Gtk.Window):
         GLib.idle_add(self.set_lamp, 'github', 'ok' if found else 'neutral', 'Aangemeld' if found else 'Niet bevestigd')
 
     def dialog(self, title, message, question=False):
-        dialog = Gtk.MessageDialog(transient_for=self, flags=Gtk.DialogFlags.MODAL,
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True,
             message_type=Gtk.MessageType.QUESTION if question else Gtk.MessageType.INFO,
             buttons=Gtk.ButtonsType.OK_CANCEL if question else Gtk.ButtonsType.OK, text=title)
         dialog.format_secondary_text(message)
@@ -388,8 +411,9 @@ class Werkplaats(Gtk.Window):
         self.ververs()
 
     def install(self, title, script):
-        if not lmde7() or os.geteuid() == 0:
-            self.dialog('Installatie niet gestart', 'Deze proefversie installeert alleen op LMDE 7 en moet als gewone gebruiker worden gestart.')
+        probleem = installatieprobleem()
+        if probleem:
+            self.dialog('Installatie niet gestart', probleem)
             return
         if not shutil.which('pkexec'):
             self.dialog('Installatie niet gestart', 'PolicyKit (pkexec) is niet beschikbaar.')
@@ -398,8 +422,9 @@ class Werkplaats(Gtk.Window):
         self.start_process(title, ['pkexec','/bin/bash','-euo','pipefail','-c',script])
 
     def docker_groep(self, *_):
-        if not lmde7() or os.geteuid() == 0:
-            self.dialog('Instellen niet gestart', 'Deze proefversie werkt voor een gewone gebruiker op LMDE 7.')
+        probleem = installatieprobleem()
+        if probleem:
+            self.dialog('Instellen niet gestart', probleem)
             return
         if not self.dialog('Docker-toegang instellen?', 'Dit geeft je gebruiker vergaande Docker-rechten in deze VM. Meld je daarna af en opnieuw aan.', True): return
         import pwd
@@ -407,8 +432,9 @@ class Werkplaats(Gtk.Window):
         self.start_process('Docker-toegang', ['pkexec','/usr/sbin/usermod','-aG','docker',username])
 
     def install_hermes(self, *_):
-        if not lmde7() or os.geteuid() == 0:
-            self.dialog('Installatie niet gestart', 'Deze proefversie installeert alleen op LMDE 7 als gewone gebruiker.')
+        probleem = installatieprobleem()
+        if probleem:
+            self.dialog('Installatie niet gestart', probleem)
             return
         if not aanwezig('curl'):
             self.dialog('Curl ontbreekt', 'Installeer eerst het basisgereedschap.')
