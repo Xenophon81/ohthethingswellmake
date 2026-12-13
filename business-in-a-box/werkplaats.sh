@@ -40,6 +40,7 @@ import sys
 import threading
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 def maak_bureaubladstarter():
@@ -88,6 +89,21 @@ if '--install-desktop' in sys.argv:
 
 def aanwezig(naam):
     return bool(shutil.which(naam) or (naam == 'hermes' and (Path.home() / '.local/bin/hermes').is_file() and os.access(Path.home() / '.local/bin/hermes', os.X_OK)))
+
+
+def lokale_ddev_url(project):
+    result = subprocess.run(['ddev', 'describe', '-j'], cwd=str(project), text=True,
+                            capture_output=True, timeout=20, check=True)
+    data = json.loads(result.stdout)['raw']
+    if data.get('status') != 'running':
+        raise ValueError('Het DDEV-project draait niet. Start eerst DDEV.')
+    url = data.get('primary_url', '')
+    adres = urlsplit(url)
+    host = (adres.hostname or '').lower()
+    if (adres.scheme not in ('http', 'https') or adres.username or adres.password
+            or not (host.endswith('.ddev.site') or host in ('localhost', '127.0.0.1', '::1'))):
+        raise ValueError('DDEV gaf geen herkend lokaal websiteadres terug.')
+    return url
 
 
 def status_tekst():
@@ -251,6 +267,12 @@ class Werkplaats(Gtk.Window):
         self.start_btn.connect('clicked', self.start_suite)
         self.start_btn.set_sensitive(False)
         buttonbox.pack_start(self.start_btn, False, False, 0)
+        self.website_btn = Gtk.Button(label='Open lokale website')
+        self.website_btn.connect('clicked', self.open_website)
+        self.website_btn.set_sensitive(False)
+        website_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        content.pack_start(website_box, False, False, 0)
+        website_box.pack_end(self.website_btn, False, False, 0)
 
         secrets_scroll = Gtk.ScrolledWindow()
         secrets_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -436,6 +458,7 @@ class Werkplaats(Gtk.Window):
             btn.set_sensitive(not busy)
         self.open_btn.set_sensitive(not busy and self.suite_dir is not None)
         self.start_btn.set_sensitive(not busy and self.suite_dir is not None)
+        self.website_btn.set_sensitive(not busy and self.suite_dir is not None)
         self.progress.set_visible(busy)
         if busy:
             GLib.timeout_add(130, self.pulse)
@@ -621,7 +644,42 @@ class Werkplaats(Gtk.Window):
         self.suite_label.set_text(str(path))
         self.open_btn.set_sensitive(True)
         self.start_btn.set_sensitive(True)
+        self.website_btn.set_sensitive(True)
         self.set_lamp('suite', 'ok', 'Map gekozen')
+
+    def open_website(self, *_):
+        if not self.suite_dir or self.busy:
+            return
+        if not aanwezig('ddev') or not (self.suite_dir / '.ddev/config.yaml').is_file():
+            self.dialog('DDEV niet klaar', 'DDEV of de DDEV-configuratie ontbreekt in deze map.')
+            return
+        firefox = shutil.which('firefox')
+        if not firefox:
+            self.dialog('Firefox ontbreekt', 'Installeer Firefox en probeer opnieuw.')
+            return
+        project = self.suite_dir
+        self.set_busy(True)
+        self.status.set_text('Lokaal websiteadres controleren…')
+        def controleren():
+            try:
+                url = lokale_ddev_url(project)
+                GLib.idle_add(self.website_klaar, firefox, url, None)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+                GLib.idle_add(self.website_klaar, firefox, None, str(exc))
+        threading.Thread(target=controleren, daemon=True).start()
+
+    def website_klaar(self, firefox, url, fout):
+        self.set_busy(False)
+        if fout:
+            self.status.set_text('Lokale website niet geopend.')
+            self.dialog('Lokale website niet beschikbaar', fout)
+            return False
+        try:
+            subprocess.Popen([firefox, url], start_new_session=True)
+            self.status.set_text('Lokale website geopend in Firefox: ' + url)
+        except OSError as exc:
+            self.dialog('Firefox openen mislukt', str(exc))
+        return False
 
     def open_suite(self, *_):
         if not self.suite_dir: return
