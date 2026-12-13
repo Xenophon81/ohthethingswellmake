@@ -117,7 +117,12 @@ chmod a+r /etc/apt/keyrings/biab-docker.asc
 printf 'Types: deb\\nURIs: https://download.docker.com/linux/debian\\nSuites: trixie\\nComponents: stable\\nArchitectures: %s\\nSigned-By: /etc/apt/keyrings/biab-docker.asc\\n' "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/biab-docker.sources
 apt-get update
 apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin'''
-DOCKER_UBUNTU = DOCKER.replace('/linux/debian/', '/linux/ubuntu/').replace('Suites: trixie', 'Suites: noble')
+DOCKER_UBUNTU = '''if [ -f /etc/apt/sources.list.d/biab-docker.sources ] &&
+  grep -qx 'URIs: https://download.docker.com/linux/debian' /etc/apt/sources.list.d/biab-docker.sources &&
+  grep -qx 'Suites: noble' /etc/apt/sources.list.d/biab-docker.sources; then
+  sed -i 's|^URIs: https://download.docker.com/linux/debian$|URIs: https://download.docker.com/linux/ubuntu|' /etc/apt/sources.list.d/biab-docker.sources
+fi
+''' + DOCKER.replace('https://download.docker.com/linux/debian', 'https://download.docker.com/linux/ubuntu').replace('Suites: trixie', 'Suites: noble')
 DDEV = '''export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y ca-certificates curl
